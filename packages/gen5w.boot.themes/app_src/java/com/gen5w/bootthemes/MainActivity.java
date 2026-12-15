@@ -91,6 +91,7 @@ public class MainActivity extends Activity {
     private Button tabInstalledBtn;
     private Button tabStoreBtn;
     private TextView activeSummaryText;
+    private Button splashToggleBtn;
     private TextView statusBannerText;
     private LinearLayout storeFilterBar;
     private Button categoryDropdownBtn;
@@ -226,6 +227,12 @@ public class MainActivity extends Activity {
 
         header.addView(centerInfo, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
 
+        splashToggleBtn = makeButton("Boot Image: On", COL_CARD, COL_TEXT);
+        LinearLayout.LayoutParams spLp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        spLp.rightMargin = dp(6);
+        header.addView(splashToggleBtn, spLp);
+
         Button importUsbBtn = makeButton("Import USB", COL_CARD, COL_TEXT);
         LinearLayout.LayoutParams usbLp = new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -306,6 +313,13 @@ public class MainActivity extends Activity {
                 switchTab(true);
             }
         });
+        splashToggleBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                confirmToggleSplashWrites();
+            }
+        });
+        updateSplashToggleLabel();
         importUsbBtn.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
@@ -403,7 +417,66 @@ public class MainActivity extends Activity {
         String goodbyeId = repo.getActiveGoodbyeThemeId();
         String bootName = bootId.isEmpty() ? "Stock" : resolveThemeName(bootId);
         String goodbyeName = goodbyeId.isEmpty() ? "Stock" : resolveThemeName(goodbyeId);
+        if (!splashWritesEnabled()) bootName += " (writes off)";
         activeSummaryText.setText("Boot: " + bootName + "  |  Goodbye: " + goodbyeName);
+        updateSplashToggleLabel();
+    }
+
+    /** Boot Image (splash partition) writes are on unless the root helper's flag file exists. */
+    private boolean splashWritesEnabled() {
+        return !new File(repo.getBaseDir(), "splash_writes_disabled").exists();
+    }
+
+    private void updateSplashToggleLabel() {
+        if (splashToggleBtn == null) return;
+        splashToggleBtn.setText(splashWritesEnabled() ? "Boot Image: On" : "Boot Image: Off");
+    }
+
+    private void confirmToggleSplashWrites() {
+        final boolean enabling = !splashWritesEnabled();
+        String msg = enabling
+                ? "Allow Boot Themes to flash custom Boot Images to the splash partitions again?"
+                : "Turn off Boot Image writes?\n\nBoot Themes will never write the splash partitions: "
+                        + "only Goodbye/Welcome videos can be applied, and Restore Stock, Delete, the USB "
+                        + "kill-switch and uninstall leave the Boot Image alone.\n\n"
+                        + "Only possible while the stock Boot Image is active.";
+        new AlertDialog.Builder(this, AlertDialog.THEME_HOLO_DARK)
+                .setTitle(enabling ? "Turn on Boot Image writes" : "Turn off Boot Image writes")
+                .setMessage(msg)
+                .setPositiveButton(enabling ? "Turn On" : "Turn Off", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface dialog, int which) {
+                        setSplashWritesAsync(enabling);
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void setSplashWritesAsync(final boolean enable) {
+        if (isBusy) return;
+        isBusy = true;
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    CmdResult r = execHelper(enable ? "ENABLE_SPLASH_WRITES" : "DISABLE_SPLASH_WRITES");
+                    if (r.rc != 0 || !r.out.contains("OK")) throw new Exception(r.out);
+                    ui.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            refreshInstalledListAndRender();
+                            if (showingStoreTab) renderStoreGrid();
+                            setStatus(enable ? "Boot Image writes turned on." : "Boot Image writes turned off (video-only mode).", COL_GREEN);
+                        }
+                    });
+                } catch (final Exception ex) {
+                    setStatus("Could not change Boot Image setting: " + ex.getMessage(), COL_RED);
+                } finally {
+                    isBusy = false;
+                }
+            }
+        }).start();
     }
 
     private String resolveThemeName(String id) {
@@ -787,7 +860,8 @@ public class MainActivity extends Activity {
             });
             btnRow.addView(dlApplyBtn, daLp);
         } else {
-            if (item.hasOnBoot && item.hasPowerOff) {
+            final boolean canApplyBoot = item.hasOnBoot && splashWritesEnabled();
+            if (canApplyBoot && item.hasPowerOff) {
                 Button applyBoth = makeButton("Apply Both", COL_GREEN, 0xFF04130D);
                 LinearLayout.LayoutParams abLp = new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -823,7 +897,7 @@ public class MainActivity extends Activity {
                     }
                 });
                 btnRow.addView(applyGood, goLp);
-            } else if (item.hasOnBoot) {
+            } else if (canApplyBoot) {
                 Button applyBoot = makeButton("Apply Boot Image", COL_GREEN, 0xFF04130D);
                 LinearLayout.LayoutParams boLp = new LinearLayout.LayoutParams(
                         ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -847,6 +921,14 @@ public class MainActivity extends Activity {
                     }
                 });
                 btnRow.addView(applyGood, goLp);
+            } else if (item.hasOnBoot) {
+                // Boot-Image-only theme while Boot Image writes are off: nothing can be applied.
+                Button offBtn = makeButton("Boot Image writes off", COL_CARD, COL_MUTED);
+                offBtn.setEnabled(false);
+                LinearLayout.LayoutParams offLp = new LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                offLp.leftMargin = dp(8);
+                btnRow.addView(offBtn, offLp);
             }
 
             View spacer = new View(this);
@@ -1219,8 +1301,11 @@ public class MainActivity extends Activity {
                             if (showingStoreTab) {
                                 renderStoreGrid();
                             }
-                            if (autoApplyAfter && installed != null) {
-                                applyThemeAsync(installed, installed.hasOnBoot, installed.hasPowerOff);
+                            boolean bootOk = installed != null && installed.hasOnBoot && splashWritesEnabled();
+                            if (autoApplyAfter && installed != null && (bootOk || installed.hasPowerOff)) {
+                                applyThemeAsync(installed, bootOk, installed.hasPowerOff);
+                            } else if (autoApplyAfter && installed != null) {
+                                setStatus("Installed '" + item.name + "'. Boot Image writes are off, so nothing was applied.", COL_AMBER);
                             } else {
                                 setStatus("Installed '" + item.name + "'! Ready to apply.", COL_GREEN);
                             }
@@ -1298,6 +1383,21 @@ public class MainActivity extends Activity {
     }
 
     private void promptRestoreStockDialog() {
+        if (!splashWritesEnabled()) {
+            // Boot Image writes are off, so the splash is stock and only the video can be restored.
+            new AlertDialog.Builder(this, AlertDialog.THEME_HOLO_DARK)
+                    .setTitle("Restore Factory Stock")
+                    .setItems(new String[] { "Restore Goodbye Video to Factory Stock" },
+                            new DialogInterface.OnClickListener() {
+                                @Override
+                                public void onClick(DialogInterface dialog, int which) {
+                                    restoreStockAsync(false, true);
+                                }
+                            })
+                    .setNegativeButton("Cancel", null)
+                    .show();
+            return;
+        }
         final String[] options = new String[] {
             "Restore BOTH to Factory Stock",
             "Restore Boot Image Only (keep Goodbye Video)",

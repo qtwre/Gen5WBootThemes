@@ -17,6 +17,8 @@ ACTIVE_ODEX="$ACTIVE_DIR/WelcomeGoodbye_themed.odex"
 ACTIVE_VIDEO_ENABLED="$ACTIVE_DIR/goodbye_enabled"
 CANDIDATE_SPLASH="$ACTIVE_DIR/splash_candidate.img"
 STOCK_SPLASH="$BASE/splash_stock.img"
+# When this file exists, the helper never writes the splash partitions (video-only mode).
+SPLASH_DISABLED_FLAG="$BASE/splash_writes_disabled"
 
 SPLASH_DEV=""
 SPLASH_MIRROR_DEV=""
@@ -94,6 +96,24 @@ is_valid_splash_file() {
     fi
     has_splash_magic "$1"
     return $?
+}
+
+splash_writes_disabled() {
+    [ -f "$SPLASH_DISABLED_FLAG" ]
+}
+
+# Succeeds only if every resolved splash device already holds exactly the bytes of $1.
+# Call resolve_splash_devs first.
+splash_devs_match_file() {
+    src="$1"
+    if [ -z "$SPLASH_DEV" ] || [ ! -b "$SPLASH_DEV" ]; then
+        return 1
+    fi
+    cmp "$src" "$SPLASH_DEV" >/dev/null 2>&1 || return 1
+    if [ -n "$SPLASH_MIRROR_DEV" ]; then
+        cmp "$src" "$SPLASH_MIRROR_DEV" >/dev/null 2>&1 || return 1
+    fi
+    return 0
 }
 
 is_mounted() {
@@ -236,6 +256,11 @@ ensure_stock_captures() {
 flash_splash_file() {
     src="$1"
     label="$2"
+    if splash_writes_disabled; then
+        log_msg "Refusing to flash $label: Boot Image writes are disabled ($SPLASH_DISABLED_FLAG)"
+        echo "ERROR: Boot Image writes are disabled"
+        return 1
+    fi
     if [ ! -r "$src" ]; then
         log_msg "ERROR: Splash image not found: $src"
         echo "ERROR: Splash image not found: $src"
@@ -303,6 +328,51 @@ flash_splash_file() {
     return 1
 }
 
+# Put the factory splash back, but only write if the partitions actually differ from it.
+# With writes disabled this is a no-op: disabling is only allowed while the partitions are stock.
+restore_stock_splash() {
+    label="$1"
+    if splash_writes_disabled; then
+        log_msg "Boot Image writes are disabled; splash partitions left untouched ($label)"
+        echo "OK"
+        return 0
+    fi
+    if ! is_valid_splash_file "$STOCK_SPLASH"; then
+        log_msg "ERROR: No valid factory splash backup at $STOCK_SPLASH; nothing to restore"
+        echo "ERROR: Factory splash backup missing or invalid"
+        return 1
+    fi
+    resolve_splash_devs
+    if splash_devs_match_file "$STOCK_SPLASH"; then
+        log_msg "Splash partitions already match the factory backup; no write needed ($label)"
+        echo "OK"
+        return 0
+    fi
+    flash_splash_file "$STOCK_SPLASH" "$label"
+    return $?
+}
+
+disable_splash_writes() {
+    ensure_stock_captures
+    if is_valid_splash_file "$STOCK_SPLASH" && ! splash_devs_match_file "$STOCK_SPLASH"; then
+        log_msg "Refusing to disable Boot Image writes: splash partitions differ from the factory backup"
+        echo "ERROR: A custom Boot Image is active. Restore the stock Boot Image first."
+        return 1
+    fi
+    echo "1" > "$SPLASH_DISABLED_FLAG"
+    chmod 644 "$SPLASH_DISABLED_FLAG" 2>/dev/null
+    log_msg "Boot Image writes disabled"
+    echo "OK"
+    return 0
+}
+
+enable_splash_writes() {
+    rm -f "$SPLASH_DISABLED_FLAG" 2>/dev/null
+    log_msg "Boot Image writes enabled"
+    echo "OK"
+    return 0
+}
+
 # Handle direct CLI invocations from the Boot Themes app via `/system/xbin/nemesis root -c "sh ... <CMD>"`
 CMD="$1"
 case "$CMD" in
@@ -316,7 +386,15 @@ case "$CMD" in
         exit $?
         ;;
     RESTORE_STOCK_SPLASH)
-        flash_splash_file "$STOCK_SPLASH" "Factory Stock Boot Image"
+        restore_stock_splash "Factory Stock Boot Image"
+        exit $?
+        ;;
+    DISABLE_SPLASH_WRITES)
+        disable_splash_writes
+        exit $?
+        ;;
+    ENABLE_SPLASH_WRITES)
+        enable_splash_writes
         exit $?
         ;;
     APPLY_GOODBYE)
@@ -338,7 +416,7 @@ case "$CMD" in
         chmod 666 "$ACTIVE_VIDEO_ENABLED" 2>/dev/null
         unmount_welcome
         rm -f "$ACTIVE_APK" "$ACTIVE_ODEX" "$ACTIVE_DIR/boot_theme_id" "$ACTIVE_DIR/goodbye_theme_id" 2>/dev/null
-        flash_splash_file "$STOCK_SPLASH" "Factory Stock Boot Image"
+        restore_stock_splash "Factory Stock Boot Image"
         exit $?
         ;;
     SCAN_USB)
@@ -405,7 +483,7 @@ while true; do
         unmount_welcome
         rm -f "$ACTIVE_APK" "$ACTIVE_ODEX" "$ACTIVE_DIR/boot_theme_id" "$ACTIVE_DIR/goodbye_theme_id" 2>/dev/null
         if is_valid_splash_file "$STOCK_SPLASH"; then
-            flash_splash_file "$STOCK_SPLASH" "Factory Stock Boot Image (USB Kill-Switch)" >/dev/null 2>&1
+            restore_stock_splash "Factory Stock Boot Image (USB Kill-Switch)" >/dev/null 2>&1
         fi
         if [ -w "$usb_hit" ]; then
             echo "Restored stock Boot Image & Goodbye Video at $(date 2>/dev/null)" > "$usb_hit/BOOT_THEMES_RESTORED.txt" 2>/dev/null

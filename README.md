@@ -41,6 +41,8 @@ Two ZIP packages are provided on each release:
 
 - **Zero `/system` Disk Modifications:** Goodbye/Welcome videos (`com.mobis.welcome`) are applied via a RAM bind-mount (`bootthemes-helper.sh`) while leaving `/system` untouched on disk.
 - **Hardware-Verified Splash Flashing:** Custom Boot Images are encoded to Telechips `TCC_JPU_C6`-compliant `Baseline YCbCr 4:4:4` JPEGs, packed into the 16 MB `splash` layout, resolved dynamically via `/dev/block/platform/bdm/by-name/splash` & `splash_mirror` (supporting both `tcc803x` and `tcc897x`), verified for the `"splash"` partition header before writing, and `cmp`-verified after flashing. Your original factory splash is backed up to `/data/nemesis/boot_themes/splash_stock.img` beforehand.
+- **Restores Only Write When Needed:** Restore Stock, Delete, the USB kill-switch and uninstall `cmp` the `splash`/`splash_mirror` partitions against your factory backup first and skip the write if they already match. Uninstall now `cmp`-verifies what it writes.
+- **Optional Boot Image Writes (video-only mode):** Tap **Boot Image: On/Off** in the header to turn splash writes off. While off, the root helper refuses every splash write (Apply, Restore, Delete, kill-switch, uninstall), so only Goodbye/Welcome videos are applied. It can only be turned off while the stock Boot Image is active. To start in this mode, put an empty `NO_BOOT_IMAGE.txt` in the root of the USB drive (or in `/BootThemes/`) when installing the package.
 - **Emergency USB Kill-Switch:** Placing an empty file named `RESTORE_STOCK.txt` (or `RESTORE_BOOT_THEMES.txt`) in the root of a USB drive (or `/BootThemes/`) and plugging it into the car automatically unmounts custom videos and flashes back your factory stock Boot Image.
 
 ---

@@ -131,6 +131,37 @@ if ! is_valid_splash_file "$STOCK_DEST"; then
 fi
 chmod 644 "$STOCK_DEST" 2>/dev/null
 
+# 1b. Optional video-only mode: an empty NO_BOOT_IMAGE.txt on the USB stick at install time
+#     turns off all splash partition writes. Only set while the partitions match the factory
+#     backup (or no backup exists, in which case the helper can't flash anyway).
+SPLASH_DISABLED_FLAG="$BASE/splash_writes_disabled"
+want_no_splash=0
+for d in /mnt/media_rw/usb0 /mnt/media_rw/usb1 /storage/usb0 /storage/usb1 /mnt/usb_storage /storage/usbdisk; do
+    if [ -f "$d/NO_BOOT_IMAGE.txt" ] || [ -f "$d/BootThemes/NO_BOOT_IMAGE.txt" ]; then
+        want_no_splash=1
+        echo "Found NO_BOOT_IMAGE.txt on $d" >> "$LOG"
+        break
+    fi
+done
+if [ "$want_no_splash" = "1" ]; then
+    splash_is_stock=1
+    if is_valid_splash_file "$STOCK_DEST"; then
+        if [ -z "$SPLASH_DEV" ] || ! cmp "$STOCK_DEST" "$SPLASH_DEV" >/dev/null 2>&1; then
+            splash_is_stock=0
+        fi
+        if [ -n "$SPLASH_MIRROR_DEV" ] && ! cmp "$STOCK_DEST" "$SPLASH_MIRROR_DEV" >/dev/null 2>&1; then
+            splash_is_stock=0
+        fi
+    fi
+    if [ "$splash_is_stock" = "1" ]; then
+        echo "1" > "$SPLASH_DISABLED_FLAG"
+        chmod 644 "$SPLASH_DISABLED_FLAG" 2>/dev/null
+        echo "[OK] Boot Image writes disabled (video-only mode)" >> "$LOG"
+    else
+        echo "[WARN] NO_BOOT_IMAGE.txt ignored: a custom Boot Image is active. Restore stock in the app, then turn Boot Image off." >> "$LOG"
+    fi
+fi
+
 # 2. Save pristine factory WelcomeGoodbye.apk & .odex backups (unmounting any bind first)
 if ! grep -q "/system/app/WelcomeGoodbye.apk" /proc/mounts 2>/dev/null; then
     if [ ! -s "$BASE/WelcomeGoodbye_stock.apk" ] && [ -f "/system/app/WelcomeGoodbye.apk" ]; then
