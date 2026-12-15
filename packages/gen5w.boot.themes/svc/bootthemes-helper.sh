@@ -17,7 +17,9 @@ ACTIVE_ODEX="$ACTIVE_DIR/WelcomeGoodbye_themed.odex"
 ACTIVE_VIDEO_ENABLED="$ACTIVE_DIR/goodbye_enabled"
 CANDIDATE_SPLASH="$ACTIVE_DIR/splash_candidate.img"
 STOCK_SPLASH="$BASE/splash_stock.img"
-# When this file exists, the helper never writes the splash partitions (video-only mode).
+# When anything exists at this path, the helper never writes the splash partitions (video-only mode).
+# It is created as a directory: $BASE is world-writable, and mkdir/rmdir never follow a symlink
+# planted there, unlike `echo > file` run as root.
 SPLASH_DISABLED_FLAG="$BASE/splash_writes_disabled"
 
 SPLASH_DEV=""
@@ -99,7 +101,7 @@ is_valid_splash_file() {
 }
 
 splash_writes_disabled() {
-    [ -f "$SPLASH_DISABLED_FLAG" ]
+    [ -e "$SPLASH_DISABLED_FLAG" ] || [ -L "$SPLASH_DISABLED_FLAG" ]
 }
 
 # Succeeds only if every resolved splash device already holds exactly the bytes of $1.
@@ -359,15 +361,25 @@ disable_splash_writes() {
         echo "ERROR: A custom Boot Image is active. Restore the stock Boot Image first."
         return 1
     fi
-    echo "1" > "$SPLASH_DISABLED_FLAG"
-    chmod 644 "$SPLASH_DISABLED_FLAG" 2>/dev/null
+    mkdir "$SPLASH_DISABLED_FLAG" 2>/dev/null
+    if ! splash_writes_disabled; then
+        log_msg "ERROR: Could not create $SPLASH_DISABLED_FLAG"
+        echo "ERROR: Could not save the setting"
+        return 1
+    fi
     log_msg "Boot Image writes disabled"
     echo "OK"
     return 0
 }
 
 enable_splash_writes() {
+    rmdir "$SPLASH_DISABLED_FLAG" 2>/dev/null
     rm -f "$SPLASH_DISABLED_FLAG" 2>/dev/null
+    if splash_writes_disabled; then
+        log_msg "ERROR: Could not remove $SPLASH_DISABLED_FLAG"
+        echo "ERROR: Could not save the setting"
+        return 1
+    fi
     log_msg "Boot Image writes enabled"
     echo "OK"
     return 0

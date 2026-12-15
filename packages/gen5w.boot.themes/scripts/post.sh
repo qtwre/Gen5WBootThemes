@@ -154,8 +154,8 @@ if [ "$want_no_splash" = "1" ]; then
         fi
     fi
     if [ "$splash_is_stock" = "1" ]; then
-        echo "1" > "$SPLASH_DISABLED_FLAG"
-        chmod 644 "$SPLASH_DISABLED_FLAG" 2>/dev/null
+        # A directory, not a file: mkdir never follows a symlink planted in the world-writable $BASE
+        mkdir "$SPLASH_DISABLED_FLAG" 2>/dev/null
         echo "[OK] Boot Image writes disabled (video-only mode)" >> "$LOG"
     else
         echo "[WARN] NO_BOOT_IMAGE.txt ignored: a custom Boot Image is active. Restore stock in the app, then turn Boot Image off." >> "$LOG"

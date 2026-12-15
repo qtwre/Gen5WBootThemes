@@ -123,7 +123,7 @@ restore_splash_dev() {
 #    and the partition actually differs from it)
 STOCK_IMG="$BASE/splash_stock.img"
 resolve_splash_devs
-if [ -f "$BASE/splash_writes_disabled" ]; then
+if [ -e "$BASE/splash_writes_disabled" ] || [ -L "$BASE/splash_writes_disabled" ]; then
     echo "Boot Image writes are disabled; splash partitions left untouched" >> "$LOG"
 elif is_valid_splash_file "$STOCK_IMG"; then
     restore_splash_dev "$SPLASH_DEV"
